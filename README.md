@@ -1,38 +1,156 @@
-# LyriSync
+# 🎶 LyriSync
 
-A fast, lightweight desktop app to sync **OpenLP lyrics** to **vMix** and **OBS** in real-time.
+**Seamless OpenLP → vMix / OBS Lyric Synchronisation**
 
----
+LyriSync is a lightweight desktop application that automatically syncs **OpenLP lyrics and slides** directly into **vMix title fields and OBS text sources — in real time.**
 
-## ✨ Features
-
-* ⚡ Ultra-fast updates using WebSockets (OpenLP)
-* 🎚️ Multi-output support (vMix + OBS)
-* 🧩 Multiple connections (matrix-style routing)
-* 🖥️ Clean grey UI with connection cards
-* 🔁 Auto reconnect & debounce system
-* 💾 Save / Import / Export configurations
-* 🧪 Built-in testing tools (OpenLP, vMix, OBS)
-* 📦 Standalone `.exe` available (no Python needed)
+Designed for **churches, worship teams, livestream operators, and media volunteers**, LyriSync helps integrate OpenLP with modern production workflows while keeping performance extremely efficient.
 
 ---
 
-## 🧠 How it works
+# ❗ The Problem
 
-LyriSync listens to **OpenLP WebSocket events**, detects slide changes, fetches the current slide via HTTP, and sends the text to:
+OpenLP provides:
 
-* 🎥 **vMix titles** (via API)
-* 📺 **OBS text sources** (via WebSocket)
+* 🎥 Video output
+* 🌐 Browser output
 
-Only updates when text changes → **super fast + efficient**
+But both approaches have limitations:
+
+### ❌ Video / NDI Capture
+
+* Heavy on resources
+* Fixed layout
+* Not reusable (projector ≠ lower third)
+
+### ❌ Browser Input in vMix
+
+* Limited flexibility
+* Noticeable latency
+* Styling constraints
 
 ---
 
-## 🚀 Quick Start
+# ✅ The Solution: LyriSync
 
-### Option 1: Use the EXE ([Download HERE](https://github.com/silvansan/LyriSync-3.0/blob/eaecc3dcac4f8f2282e6c2dc0571d5bbda36aeb3/LyriSync%203.0/LyriSync3.exe))
+LyriSync listens to **live slide changes in OpenLP** and instantly updates:
 
-1. Download the `.zip` from the repository
+* 🎥 vMix title fields
+* 📺 OBS text sources
+
+✔ No plugins inside OpenLP
+✔ No scripting inside vMix
+✔ Works on same PC or local network
+✔ Ultra-fast & lightweight
+✔ Multiple parallel connections
+
+---
+
+# ✨ Key Features
+
+## 🔗 Multiple Connections (Matrix Style)
+
+Create multiple independent connections:
+
+➡ OpenLP → multiple vMix instances
+➡ OpenLP → multiple OBS setups
+➡ Mix & match freely
+
+Each connection can:
+
+* Target a different OpenLP instance
+* Update different outputs
+* Be enabled/disabled independently
+
+---
+
+## ▶ Per-Connection Control
+
+* Start / Stop each connection
+* Global Start All / Stop All
+* Live status:
+
+  * Idle
+  * Connecting
+  * Running
+  * Stopped
+  * Error
+
+---
+
+## 🔀 Flexible Output Mapping
+
+### 🎥 vMix
+
+Map one slide to:
+
+* One title field
+* OR multiple fields
+
+Example:
+
+```
+OpenLP → Lyrics
+vMix → Message.Text
+vMix → Line2.Text
+```
+
+### 📺 OBS
+
+* Update multiple **Text sources simultaneously**
+* Perfect for:
+
+  * Lower thirds
+  * Stage screens
+  * Confidence monitors
+
+---
+
+## 🧩 Connection Management
+
+* Add / delete connections
+* Reorder (Move Up / Down)
+* Clean card-based UI
+
+---
+
+## 📂 Import / Export Config
+
+* Save setup as JSON
+* Load on another machine
+
+Perfect for:
+
+* Multi-site churches
+* Backup setups
+* Volunteer laptops
+
+---
+
+## 🧪 Built-in Testing
+
+* ✅ Test OpenLP
+* ✅ Test vMix
+* ✅ Test OBS
+
+Quickly diagnose issues
+
+---
+
+## 💾 Auto Save
+
+* Configuration saved automatically
+* Restored on launch
+
+---
+
+# 🚀 Quick Start
+
+## 📦 Download
+
+👉 Download the latest release from GitHub (ZIP with EXE included)
+
+1. Download the `.zip`
 2. Extract it
 3. Run `LyriSync.exe`
 
@@ -40,110 +158,79 @@ Only updates when text changes → **super fast + efficient**
 
 ---
 
-### Option 2: Run from Python ([Download HERE](https://github.com/silvansan/LyriSync-3.0/blob/eaecc3dcac4f8f2282e6c2dc0571d5bbda36aeb3/LyriSync3.py))
-
-
-
-#### Requirements
+## 🐍 Run from Python (optional)
 
 ```bash
 pip install websockets requests obs-websocket-py
-```
-
-#### Run
-
-```bash
-python.exe LyriSync3.py
+python lyrisync.py
 ```
 
 ---
 
-## ⚙️ Setup
+# ⚙️ Setup Guide
 
-### 🎵 OpenLP
+## 🎵 OpenLP
 
-* Default HTTP port: `4316`
-* Default WebSocket port: `4317`
-* Use:
+* HTTP: `4316`
+* WebSocket: `4317`
 
-  * `127.0.0.1` if same PC
-  * Local IP if different PC
+Use:
+
+* `127.0.0.1` (same PC)
+* or local IP (different PC)
 
 ---
 
-### 🎥 vMix
+## 🎥 vMix
 
-* API URL:
+API:
 
 ```
 http://YOUR-IP:8088/api
 ```
 
-* Add mappings:
-
-```
-Input Name → Title Field
-```
-
-Example:
-
-```
-Lyrics → Message.Text
-```
-
 ---
 
-### 📺 OBS
+## 📺 OBS
 
-* Enable WebSocket:
+Enable WebSocket:
 
 ```
 Tools → WebSocket Server Settings
 ```
 
-* Default port: `4455`
+Default port: `4455`
 
-* Create a **Text (GDI+)** source:
+Create text sources like:
 
 ```
 Lyrics
-```
-
-* Use same name in LyriSync
-
----
-
-## 🔁 Multiple Outputs (Matrix Style)
-
-Like vMix multi-inputs, you can:
-
-* Add multiple connections
-* Each connection → different outputs
-* Route OpenLP → multiple vMix inputs / OBS setups
-
----
-
-## 💾 Config
-
-Saved automatically in:
-
-```
-AppData/Roaming/LyriSync/openlp_vmix_config.json
+LowerThirdLyrics
 ```
 
 ---
 
-## 🧪 Testing
+# 🛠 Typical Use Cases
 
-Each connection has:
-
-* ✅ Test OpenLP
-* ✅ Test vMix
-* ✅ Test OBS
+* Worship lyrics → vMix lower thirds
+* Lyrics → projector + livestream simultaneously
+* Scripture verses → separate titles
+* Multilingual outputs
+* Confidence monitors
+* Clean broadcast overlays
 
 ---
 
-## 📦 EXE Build
+# 👥 Who Is It For?
+
+* Churches & worship teams
+* Livestream operators
+* Media volunteers
+* Technical directors
+
+---
+
+# 📦 EXE Build
 
 Built using:
 
@@ -151,40 +238,66 @@ Built using:
 PyInstaller
 ```
 
-Everything is bundled into a **single executable file**.
+✔ Single file
+✔ Portable
+✔ Included in repository ZIP
 
 ---
 
-## 🤖 About this project
+# 🔐 License
 
-This project was:
+This project is licensed under the **MIT License**.
 
-* Designed by a real-world AV workflow need
-* **Written with the help of AI (ChatGPT)**
-* Refined for speed, reliability, and usability
+You are free to:
 
----
+* Use
+* Modify
+* Distribute
 
-## 🛠️ Future ideas
-
-* Built-in log panel
-* Web dashboard version
+👉 As long as credit is given to the original author.
 
 ---
 
-## ❤️ Credits
+# 🤖 About This Project
 
-* OpenLP
-* vMix
-* OBS Studio
-* obs-websocket
+This application was **built with the help of AI (ChatGPT)**.
+
+But:
+
+* The idea
+* The workflow
+* The real-world use case
+
+…come from actual production needs.
+
+> In 2025, you don’t need to be a traditional coder.
+> You need a problem, an idea — and a good AI partner.
 
 ---
 
-## 📬 Feedback
+# 🙌 Support & Feedback
 
-If you use this in production or church setup, feedback is very welcome 🙌
+If you use this in production, feedback is very welcome 🙌
+
+* Feature ideas
+* Bug reports
+* Workflow improvements
 
 ---
 
-**Enjoy fast lyric syncing! 🚀**
+# 🎶 LyriSync
+
+**Less clicking. More worship. Better streams.**
+
+---
+
+## 📸 Screenshots
+
+
+---
+
+## 📬 Contact
+
+If you have ideas or want to improve the app:
+
+👉 Reach out via email (add yours here)
