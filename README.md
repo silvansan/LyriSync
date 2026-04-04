@@ -166,8 +166,6 @@ This project was:
 ## 🛠️ Future ideas
 
 * Built-in log panel
-* Multi-OBS source mapping (like vMix)
-* Joystick / controller integration
 * Web dashboard version
 
 ---
