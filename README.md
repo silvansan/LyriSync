@@ -294,9 +294,11 @@ If you use this in production, feedback is very welcome 🙌
 ## 📸 Screenshots
 
 
+<img width="890" height="973" alt="LyriSync 3" src="https://github.com/user-attachments/assets/8d58fd9a-3ddf-492d-badb-12c62c109dd9" />
 
-<img width="1117" height="948" alt="LyriSync 3 1 Fast" src="https://github.com/user-attachments/assets/8333c3cc-da01-4ec8-ad73-7cab25ccfe36" />
----<img width="1298" height="758" alt="OBS Overlay" src="https://github.com/user-attachments/assets/a8da5b81-cf47-49d1-aefe-12d4556719da" />
+---
+
+<img width="1298" height="758" alt="OBS Overlay" src="https://github.com/user-attachments/assets/a8da5b81-cf47-49d1-aefe-12d4556719da" />
 
 ## 📬 Contact
 
