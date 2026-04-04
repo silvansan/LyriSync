@@ -30,7 +30,7 @@ Only updates when text changes → **super fast + efficient**
 
 ## 🚀 Quick Start
 
-### Option 1: Use the EXE (recommended)
+### Option 1: Use the EXE ([Download HERE](https://github.com/silvansan/LyriSync-3.0/blob/eaecc3dcac4f8f2282e6c2dc0571d5bbda36aeb3/LyriSync%203.0/LyriSync3.exe))
 
 1. Download the `.zip` from the repository
 2. Extract it
@@ -40,7 +40,9 @@ Only updates when text changes → **super fast + efficient**
 
 ---
 
-### Option 2: Run from Python
+### Option 2: Run from Python ([Download HERE](https://github.com/silvansan/LyriSync-3.0/blob/eaecc3dcac4f8f2282e6c2dc0571d5bbda36aeb3/LyriSync3.py))
+
+
 
 #### Requirements
 
@@ -51,7 +53,7 @@ pip install websockets requests obs-websocket-py
 #### Run
 
 ```bash
-python lyrisync.py
+python.exe LyriSync3.py
 ```
 
 ---
