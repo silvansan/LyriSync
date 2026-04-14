@@ -304,4 +304,4 @@ If you use this in production, feedback is very welcome 🙌
 
 If you have ideas or want to improve the app:
 
-👉 Reach out via email (add yours here)
+👉 Reach out via email (admin@silvans.ch)
