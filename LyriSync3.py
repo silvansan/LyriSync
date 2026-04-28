@@ -18,7 +18,7 @@ except Exception:
     obs_requests = None
     OBS_WS_AVAILABLE = False
 
-APP_VERSION = "LyriSync 3.1 Fast"
+APP_VERSION = "LyriSync 3.3"
 DEFAULT_HTTP_TIMEOUT = 2.5
 DEFAULT_DEBOUNCE_MS = 80
 DEFAULT_EVENT_COOLDOWN_MS = 120
@@ -71,6 +71,9 @@ class OpenLPConnection:
         self._cached_slides = []
         self._last_ws_item = None
         self._last_ws_slide = None
+        self._pending_item_change_until = 0.0
+        self._pending_item_change_target = None
+        self._force_refresh_next = False
 
     def log(self, msg):
         self._on_log(msg)
@@ -169,16 +172,40 @@ class OpenLPConnection:
                     self._send_text_to_outputs("")
                 return
 
-            item_id = results.get("item")
+            new_item_id = results.get("item")
             slide_no = results.get("slide")
-            if item_id is not None:
-                self._last_ws_item = item_id
-            if slide_no is not None:
+
+            # IMPORTANT FIX:
+            # OpenLP can emit the new item id before /live-items has fully refreshed.
+            # When that happens, using the old cache can make LyriSync think the text
+            # is unchanged. On an item change we therefore invalidate the cache, keep
+            # the slide number from the event, and force a fresh HTTP read.
+            if new_item_id is not None and new_item_id != self._last_ws_item:
+                self.log(f"New item selected: {new_item_id} (was {self._last_ws_item}). Forcing fresh slide fetch.")
+                self._last_ws_item = new_item_id
+                self._last_ws_slide = slide_no
+                self._cached_item_id = None
+                self._cached_slides = []
+                self._last_fetch_text = None
+                self._force_refresh_next = True
+                self._pending_item_change_until = time.time() + 3.0
+                self._pending_item_change_target = new_item_id
+            elif slide_no is not None:
                 self._last_ws_slide = slide_no
 
         if self._is_relevant_message(data):
             self.log("Relevant OpenLP event received.")
-            self._schedule_push_latest("websocket_event")
+            reason = "item_changed" if getattr(self, "_force_refresh_next", False) else "websocket_event"
+            self._schedule_push_latest(reason)
+
+            # Several follow-up fetches handle OpenLP timing: the WebSocket event can
+            # arrive before /live-items has switched. We keep retrying for a short
+            # window until the fetched text actually changes.
+            if reason == "item_changed":
+                for delay in (0.25, 0.55, 0.9, 1.4, 2.0, 2.7):
+                    t = threading.Timer(delay, lambda d=delay: self._running and self._push_latest_to_outputs(f"item_changed_retry_{d}"))
+                    t.daemon = True
+                    t.start()
 
     def _is_relevant_message(self, data):
         text = json.dumps(data).lower()
@@ -207,22 +234,37 @@ class OpenLPConnection:
             self._debounce_timer.start()
 
     def _push_latest_to_outputs(self, reason="event"):
-        text = self._get_current_slide_fast()
+        is_item_retry = str(reason).startswith("item_changed")
+        force_refresh = bool(getattr(self, "_force_refresh_next", False)) or is_item_retry
+        self._force_refresh_next = False
+
+        text = self._get_current_slide_fast(force_refresh=force_refresh)
+
         if text == self._last_fetch_text:
             self.log(f"Fetched text unchanged ({reason}).")
         self._last_fetch_text = text
 
-        if text == self._last_sent_text:
+        # After changing the LIVE service item, OpenLP can keep returning
+        # the previous live item for a moment. If the fetched text is still
+        # the same as the last sent text, keep waiting during the retry window.
+        if is_item_retry and text == self._last_sent_text and time.time() < self._pending_item_change_until:
+            self.log("Item changed, but OpenLP HTTP still returned the previous text; waiting for the new live text...")
+            return
+
+        if text == self._last_sent_text and not force_refresh:
             self.log("Outputs already have this text; skipped update.")
             return
 
+        self._pending_item_change_until = 0.0
+        self._pending_item_change_target = None
         self._send_text_to_outputs(text)
 
-    def _get_current_slide_fast(self):
+    def _get_current_slide_fast(self, force_refresh=False):
         item_id = self._last_ws_item
         slide_no = self._last_ws_slide
 
-        if item_id and self._cached_item_id == item_id and self._cached_slides:
+        if (not force_refresh and item_id and self._cached_item_id == item_id
+                and self._cached_slides and slide_no is not None):
             text = self._text_from_cached_slide_number(slide_no)
             if text is not None:
                 self.log(f"Using cached slide text for item {item_id}, slide {slide_no}.")
@@ -231,34 +273,53 @@ class OpenLPConnection:
         return self._refresh_live_item_cache_and_resolve_text(item_id, slide_no)
 
     def _refresh_live_item_cache_and_resolve_text(self, item_id=None, slide_no=None):
+        """
+        Fetch OpenLP's current LIVE item and resolve the selected slide text.
+
+        OpenLP's WebSocket can announce an item before the HTTP endpoint is
+        ready. The retry logic handles that. This function always reads the
+        HTTP endpoint fresh and trusts the slide marked selected first, because
+        that is what the Live controller is actually showing.
+        """
         try:
             url = f"http://{self.config['openlp_ip']}:{self.config['openlp_http_port']}/api/v2/controller/live-items"
-            res = self._session.get(url, timeout=DEFAULT_HTTP_TIMEOUT)
+            res = self._session.get(
+                url,
+                params={"_": str(time.time())},
+                headers={"Cache-Control": "no-cache", "Pragma": "no-cache"},
+                timeout=DEFAULT_HTTP_TIMEOUT,
+            )
             res.raise_for_status()
             data = res.json()
-
-            slides = data.get("slides", []) or []
-            live_item_id = data.get("id") or item_id
-            self._cached_item_id = live_item_id
-            self._cached_slides = slides
-
-            if slide_no is not None:
-                text = self._text_from_cached_slide_number(slide_no)
-                if text is not None:
-                    self.log(f"Refreshed cache for item {live_item_id}; resolved slide {slide_no} directly.")
-                    return text
-
-            for slide in slides:
-                if slide.get("selected"):
-                    self.log("Refreshed cache and used selected slide fallback.")
-                    return self._normalize_text(slide.get("text") or "")
-
-            if slides:
-                self.log("Refreshed cache and used first slide fallback.")
-                return self._normalize_text(slides[0].get("text") or "")
-
+            return self._cache_and_resolve_live_item(data, item_id=item_id, slide_no=slide_no)
         except Exception as e:
             self.log(f"Slide fetch error: {e}")
+            return ""
+
+    def _cache_and_resolve_live_item(self, data, item_id=None, slide_no=None):
+        slides = data.get("slides", []) or []
+        live_item_id = data.get("id") or item_id
+        self._cached_item_id = live_item_id
+        self._cached_slides = slides
+
+        # Prefer the slide OpenLP says is selected in the LIVE controller.
+        # This fixes service-item changes where the WebSocket slide number can
+        # point to the wrong item during the transition.
+        for slide in slides:
+            if slide.get("selected"):
+                self.log(f"Refreshed cache for item {live_item_id}; used LIVE selected slide.")
+                return self._normalize_text(slide.get("text") or "")
+
+        if slide_no is not None:
+            text = self._text_from_cached_slide_number(slide_no)
+            if text is not None:
+                self.log(f"Refreshed cache for item {live_item_id}; no selected flag, resolved slide {slide_no} directly.")
+                return text
+
+        if slides:
+            self.log(f"Refreshed cache for item {live_item_id}; used first slide fallback.")
+            return self._normalize_text(slides[0].get("text") or "")
+
         return ""
 
     def _text_from_cached_slide_number(self, slide_no):
@@ -437,6 +498,7 @@ class ConnectionCard(tk.LabelFrame):
         self.columnconfigure(0, weight=1)
         self.columnconfigure(1, weight=1)
 
+        # ── Row 0: status + top checkboxes ──────────────────────────────
         self.status_lbl = tk.Label(self, text="Status: Idle", bg=self.theme.card, fg=self.theme.muted,
                                    font=("Segoe UI", 10, "bold"))
         self.status_lbl.grid(row=0, column=1, sticky="e", padx=6, pady=(0, 6))
@@ -451,9 +513,12 @@ class ConnectionCard(tk.LabelFrame):
         top_flags = tk.Frame(self, bg=self.theme.card)
         top_flags.grid(row=0, column=0, sticky="w", pady=(0, 6))
         self._add_check(top_flags, "Enabled", self.enabled_var).pack(side="left")
-        self._add_check(top_flags, "Send to vMix", self.vmix_enabled_var).pack(side="left", padx=(10, 0))
-        self._add_check(top_flags, "Send to OBS", self.obs_enabled_var).pack(side="left", padx=(10, 0))
+        self._add_check(top_flags, "Send to vMix", self.vmix_enabled_var,
+                        command=self._on_vmix_toggle).pack(side="left", padx=(10, 0))
+        self._add_check(top_flags, "Send to OBS", self.obs_enabled_var,
+                        command=self._on_obs_toggle).pack(side="left", padx=(10, 0))
 
+        # ── Row 1: OpenLP fields (left) + output connection fields (right) ──
         left = tk.Frame(self, bg=self.theme.card)
         left.grid(row=1, column=0, sticky="nsew", padx=(0, 8), pady=4)
         right = tk.Frame(self, bg=self.theme.card)
@@ -465,42 +530,50 @@ class ConnectionCard(tk.LabelFrame):
         self.debounce_ms = self._add_entry(left, "Debounce (ms)", str(preset.get("debounce_ms", DEFAULT_DEBOUNCE_MS)))
         self.cooldown_ms = self._add_entry(left, "Event cooldown (ms)", str(preset.get("event_cooldown_ms", DEFAULT_EVENT_COOLDOWN_MS)))
 
-        self.vmix_server = self._add_entry(right, "vMix API URL", preset.get("vmix_server", "http://localhost:8088/api"))
-        self.obs_host = self._add_entry(right, "OBS IP / Host", preset.get("obs_host", "127.0.0.1"))
-        self.obs_port = self._add_entry(right, "OBS WebSocket Port", str(preset.get("obs_port", DEFAULT_OBS_PORT)))
-        self.obs_password = self._add_entry(right, "OBS Password", preset.get("obs_password", ""), show="*")
+        # vMix connection fields — shown/hidden with checkbox
+        self.vmix_conn_frame = tk.Frame(right, bg=self.theme.card)
+        self.vmix_server = self._add_entry(self.vmix_conn_frame, "vMix API URL",
+                                           preset.get("vmix_server", "http://localhost:8088/api"))
 
+        # OBS connection fields — shown/hidden with checkbox
+        self.obs_conn_frame = tk.Frame(right, bg=self.theme.card)
+        self.obs_host = self._add_entry(self.obs_conn_frame, "OBS IP / Host", preset.get("obs_host", "127.0.0.1"))
+        self.obs_port = self._add_entry(self.obs_conn_frame, "OBS WebSocket Port",
+                                        str(preset.get("obs_port", DEFAULT_OBS_PORT)))
+        self.obs_password = self._add_entry(self.obs_conn_frame, "OBS Password",
+                                            preset.get("obs_password", ""), show="*")
+
+        # ── Row 2: behaviour options ─────────────────────────────────────
         row_opts = tk.Frame(self, bg=self.theme.card)
         row_opts.grid(row=2, column=0, columnspan=2, sticky="ew", pady=4)
         self._add_check(row_opts, "Normalize whitespace", self.normalize_var).pack(side="left")
         self._add_check(row_opts, "Strip HTML", self.strip_html_var).pack(side="left", padx=(10, 0))
         self._add_check(row_opts, "Clear on blank", self.clear_blank_var).pack(side="left", padx=(10, 0))
 
-        vmix_wrap = tk.LabelFrame(self, text="vMix Inputs (Input Name → Title Field)", bg=self.theme.card2, fg=self.theme.fg,
-                                  font=("Segoe UI", 10, "bold"), bd=1, relief="groove", padx=8, pady=8)
-        vmix_wrap.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 6))
+        # ── Row 3: vMix inputs panel (shown/hidden) ──────────────────────
+        self.vmix_wrap = tk.LabelFrame(self, text="vMix Inputs (Input Name → Title Field)",
+                                       bg=self.theme.card2, fg=self.theme.fg,
+                                       font=("Segoe UI", 10, "bold"), bd=1, relief="groove", padx=8, pady=8)
 
-        self.vmix_frame = tk.Frame(vmix_wrap, bg=self.theme.card2)
+        self.vmix_frame = tk.Frame(self.vmix_wrap, bg=self.theme.card2)
         self.vmix_frame.pack(fill="x")
         self._vmix_rows = []
 
         def add_vmix_row(p=None):
             row = tk.Frame(self.vmix_frame, bg=self.theme.card2)
             row.pack(fill="x", pady=3)
-
             e_input = self._entry_widget(row)
             e_input.pack(side="left", expand=True, fill="x")
             e_input.insert(0, (p or {}).get("input", "Input Name"))
-
             e_field = self._entry_widget(row)
             e_field.pack(side="left", expand=True, fill="x", padx=6)
             e_field.insert(0, (p or {}).get("field", "Message.Text"))
-
             self._bind_change_entry(e_input)
             self._bind_change_entry(e_field)
             self._vmix_rows.append((row, e_input, e_field))
             ModernButton(row, self.theme, "x", width=3,
-                         command=lambda: self._remove_vmix_row(row, e_input, e_field), kind="danger").pack(side="right")
+                         command=lambda: self._remove_vmix_row(row, e_input, e_field),
+                         kind="danger").pack(side="right")
 
         preset_inputs = preset.get("vmix_inputs", [])
         if isinstance(preset_inputs, dict):
@@ -512,39 +585,41 @@ class ConnectionCard(tk.LabelFrame):
         else:
             add_vmix_row()
 
-        ModernButton(vmix_wrap, self.theme, "+ Add Input", command=lambda: add_vmix_row(), width=12).pack(anchor="w", pady=(6, 0))
+        ModernButton(self.vmix_wrap, self.theme, "+ Add Input",
+                     command=lambda: add_vmix_row(), width=12).pack(anchor="w", pady=(6, 0))
 
-        obs_wrap = tk.LabelFrame(self, text="OBS Sources to update", bg=self.theme.card2, fg=self.theme.fg,
-                                 font=("Segoe UI", 10, "bold"), bd=1, relief="groove", padx=8, pady=8)
-        obs_wrap.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 6))
+        # ── Row 4: OBS sources panel (shown/hidden) ──────────────────────
+        self.obs_wrap = tk.LabelFrame(self, text="OBS Sources to update",
+                                      bg=self.theme.card2, fg=self.theme.fg,
+                                      font=("Segoe UI", 10, "bold"), bd=1, relief="groove", padx=8, pady=8)
 
-        self.obs_frame = tk.Frame(obs_wrap, bg=self.theme.card2)
+        self.obs_frame = tk.Frame(self.obs_wrap, bg=self.theme.card2)
         self.obs_frame.pack(fill="x")
         self._obs_rows = []
 
         def add_obs_row(p=None):
             row = tk.Frame(self.obs_frame, bg=self.theme.card2)
             row.pack(fill="x", pady=3)
-
             e_source = self._entry_widget(row)
             e_source.pack(side="left", expand=True, fill="x")
             e_source.insert(0, (p or {}).get("source", "Lyrics"))
-
             self._bind_change_entry(e_source)
             self._obs_rows.append((row, e_source))
             ModernButton(row, self.theme, "x", width=3,
-                         command=lambda: self._remove_obs_row(row, e_source), kind="danger").pack(side="right")
+                         command=lambda: self._remove_obs_row(row, e_source),
+                         kind="danger").pack(side="right")
 
         preset_obs_sources = preset.get("obs_sources", [])
         if isinstance(preset_obs_sources, list) and preset_obs_sources:
             for it in preset_obs_sources:
                 add_obs_row(it)
         else:
-            fallback_obs_name = preset.get("obs_source_name", "Lyrics")
-            add_obs_row({"source": fallback_obs_name})
+            add_obs_row({"source": preset.get("obs_source_name", "Lyrics")})
 
-        ModernButton(obs_wrap, self.theme, "+ Add Source", command=lambda: add_obs_row(), width=12).pack(anchor="w", pady=(6, 0))
+        ModernButton(self.obs_wrap, self.theme, "+ Add Source",
+                     command=lambda: add_obs_row(), width=12).pack(anchor="w", pady=(6, 0))
 
+        # ── Row 5: preview ───────────────────────────────────────────────
         preview_wrap = tk.LabelFrame(self, text="Last sent text preview", bg=self.theme.card2, fg=self.theme.fg,
                                      font=("Segoe UI", 10, "bold"), bd=1, relief="groove", padx=8, pady=8)
         preview_wrap.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(4, 6))
@@ -553,18 +628,72 @@ class ConnectionCard(tk.LabelFrame):
                                padx=8, pady=8)
         self.preview.pack(fill="both", expand=True)
 
+        # ── Row 6: action buttons ────────────────────────────────────────
         btns = tk.Frame(self, bg=self.theme.card)
         btns.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(4, 2))
-        ModernButton(btns, self.theme, "Test OpenLP", command=self._test_openlp, width=10).pack(side="left")
-        ModernButton(btns, self.theme, "Test vMix", command=self._test_vmix, width=10).pack(side="left", padx=5)
-        ModernButton(btns, self.theme, "Test OBS", command=self._test_obs, width=10).pack(side="left", padx=5)
-        ModernButton(btns, self.theme, "▲ Move Up", command=lambda: self.on_move_up and self.on_move_up(self), width=10).pack(side="left", padx=(10, 5))
-        ModernButton(btns, self.theme, "▼ Move Down", command=lambda: self.on_move_down and self.on_move_down(self), width=10).pack(side="left", padx=5)
-        ModernButton(btns, self.theme, "Start", command=lambda: self.on_start_one and self.on_start_one(self), width=8).pack(side="right")
-        ModernButton(btns, self.theme, "Stop", command=lambda: self.on_stop_one and self.on_stop_one(self), width=8).pack(side="right", padx=5)
-        ModernButton(btns, self.theme, "Delete", command=self._delete_self, kind="danger", width=8).pack(side="right", padx=(5, 0))
 
-    def _add_check(self, parent, text, variable):
+        self._test_openlp_btn = ModernButton(btns, self.theme, "Test OpenLP",
+                                             command=self._test_openlp, width=10)
+        self._test_openlp_btn.pack(side="left")
+
+        self._test_vmix_btn = ModernButton(btns, self.theme, "Test vMix",
+                                           command=self._test_vmix, width=10)
+        # packed conditionally by _apply_vmix_visibility
+
+        self._test_obs_btn = ModernButton(btns, self.theme, "Test OBS",
+                                          command=self._test_obs, width=10)
+        # packed conditionally by _apply_obs_visibility
+
+        ModernButton(btns, self.theme, "▲ Move Up",
+                     command=lambda: self.on_move_up and self.on_move_up(self), width=10).pack(side="left", padx=(10, 5))
+        ModernButton(btns, self.theme, "▼ Move Down",
+                     command=lambda: self.on_move_down and self.on_move_down(self), width=10).pack(side="left", padx=5)
+        ModernButton(btns, self.theme, "Start",
+                     command=lambda: self.on_start_one and self.on_start_one(self), width=8).pack(side="right")
+        ModernButton(btns, self.theme, "Stop",
+                     command=lambda: self.on_stop_one and self.on_stop_one(self), width=8).pack(side="right", padx=5)
+        ModernButton(btns, self.theme, "Delete", command=self._delete_self,
+                     kind="danger", width=8).pack(side="right", padx=(5, 0))
+
+        # Apply initial visibility based on saved checkbox states
+        self._apply_vmix_visibility()
+        self._apply_obs_visibility()
+
+    # ------------------------------------------------------------------ #
+    # Visibility helpers
+    # ------------------------------------------------------------------ #
+
+    def _apply_vmix_visibility(self):
+        if self.vmix_enabled_var.get():
+            self.vmix_conn_frame.pack(fill="x")
+            self.vmix_wrap.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 6))
+            self._test_vmix_btn.pack(side="left", padx=(5, 0), after=self._test_openlp_btn)
+        else:
+            self.vmix_conn_frame.pack_forget()
+            self.vmix_wrap.grid_remove()
+            self._test_vmix_btn.pack_forget()
+
+    def _apply_obs_visibility(self):
+        if self.obs_enabled_var.get():
+            self.obs_conn_frame.pack(fill="x")
+            self.obs_wrap.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 6))
+            self._test_obs_btn.pack(side="left", padx=(5, 0), after=self._test_vmix_btn)
+        else:
+            self.obs_conn_frame.pack_forget()
+            self.obs_wrap.grid_remove()
+            self._test_obs_btn.pack_forget()
+
+    def _on_vmix_toggle(self):
+        self._apply_vmix_visibility()
+        self.on_changed()
+
+    def _on_obs_toggle(self):
+        self._apply_obs_visibility()
+        self.on_changed()
+
+    # ------------------------------------------------------------------ #
+
+    def _add_check(self, parent, text, variable, command=None):
         return tk.Checkbutton(
             parent,
             text=text,
@@ -575,7 +704,7 @@ class ConnectionCard(tk.LabelFrame):
             activebackground=self.theme.card,
             activeforeground=self.theme.fg,
             font=("Segoe UI", 10),
-            command=self.on_changed,
+            command=command or self.on_changed,
         )
 
     def _entry_widget(self, parent, show=None):
@@ -701,7 +830,8 @@ class ConnectionCard(tk.LabelFrame):
             for it in conf["vmix_inputs"]:
                 requests.get(
                     conf["vmix_server"],
-                    params={"Function": "SetText", "Input": it["input"], "SelectedName": it["field"], "Value": "[TEST]"},
+                    params={"Function": "SetText", "Input": it["input"],
+                            "SelectedName": it["field"], "Value": "[TEST]"},
                     timeout=3
                 )
             messagebox.showinfo("vMix Test", "OK ✅\nSetText requests sent.")
@@ -716,7 +846,6 @@ class ConnectionCard(tk.LabelFrame):
                 return
             if not OBS_WS_AVAILABLE:
                 raise RuntimeError("obs-websocket-py is not installed.")
-
             ws = obsws(
                 conf["obs_host"] or "127.0.0.1",
                 int(conf["obs_port"] or DEFAULT_OBS_PORT),
@@ -729,13 +858,11 @@ class ConnectionCard(tk.LabelFrame):
                 source_name = item.get("source", "").strip()
                 if not source_name:
                     continue
-                ws.call(
-                    obs_requests.SetInputSettings(
-                        inputName=source_name,
-                        inputSettings={"text": "[TEST]"},
-                        overlay=True,
-                    )
-                )
+                ws.call(obs_requests.SetInputSettings(
+                    inputName=source_name,
+                    inputSettings={"text": "[TEST]"},
+                    overlay=True,
+                ))
                 count += 1
             ws.disconnect()
             messagebox.showinfo("OBS Test", f"OK ✅\nOBS text update sent to {count} source(s).")
@@ -792,7 +919,7 @@ class HelpWindow(tk.Toplevel):
 
 4. Same computer vs different computer
 - Same computer: use 127.0.0.1 or localhost.
-- Different computers on the same network: use the target computer’s local IP.
+- Different computers on the same network: use the target computer's local IP.
 - Make sure Windows Firewall allows the ports/apps.
 
 5. Fast workflow
