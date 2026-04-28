@@ -1,1 +1,6 @@
-Screeshots
+Screeshots/
+*.mp4
+dist/
+build/
+*.spec
+__pycache__/
