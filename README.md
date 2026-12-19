@@ -60,7 +60,23 @@ Done.
 
 ---
 
+## ⚡ What's new in 3.5
+
+- **Much faster:** next slide reaches vMix and OBS in about 20 ms instead of about 145 ms, and a new song in about 190 ms instead of about 360 ms (measured with a simulated OpenLP, vMix and OBS on one PC).
+- One OBS connection stays open instead of reconnecting on every slide.
+- vMix and OBS (and every vMix input) are updated in parallel.
+- Fast clicks no longer lose the last slide.
+- `localhost` is sent to `127.0.0.1`, which avoids a Windows IPv6 delay.
+- Each connection shows the time from OpenLP to your outputs (⚡ ms).
+- New modern UI with dark, light and system themes.
+
+![LyriSync 3.5](Screeshots/LyriSync%203.5.png)
+
+---
+
 ## 📦 Build (optional)
 
 ```bash
-pyinstaller --onefile --windowed lyrisync.py
+pip install -r requirements.txt pyinstaller
+pyinstaller --noconfirm --onefile --windowed --icon LyriSync3.ico --collect-data customtkinter LyriSync3-5.py
+```
