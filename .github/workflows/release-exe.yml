@@ -1,0 +1,51 @@
+name: Build Windows exe and release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v3.5"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt pyinstaller
+      - name: Build exe
+        shell: pwsh
+        run: |
+          $ver = $env:TAG.TrimStart('v')
+          $script = "LyriSync" + ($ver -replace '\.', '-') + ".py"
+          $name = "LyriSync" + ($ver -replace '\.', '-')
+          pyinstaller --noconfirm --onefile --windowed --icon LyriSync3.ico --collect-data customtkinter --name $name $script
+          $dir = "LyriSync$ver"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item "dist/$name.exe" $dir
+          Copy-Item LyriSync3.ico $dir
+          Compress-Archive -Path $dir -DestinationPath "LyriSync$ver.zip" -Force
+          "ZIP=LyriSync$ver.zip" | Out-File -Append $env:GITHUB_ENV
+          "VER=$ver" | Out-File -Append $env:GITHUB_ENV
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release view $env:TAG 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:TAG $env:ZIP --title "LyriSync $env:VER" --notes-file release-notes.md --target $env:GITHUB_SHA
+          } else {
+            gh release upload $env:TAG $env:ZIP --clobber
+          }
