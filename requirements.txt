@@ -1,0 +1,4 @@
+customtkinter>=5.2
+websockets>=12
+requests>=2.31
+obs-websocket-py>=1.0
