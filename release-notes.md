@@ -1,10 +1,8 @@
-Faster sync and a modern UI
+Yehosef's Songs as a lyrics source
 
-- Next slide reaches vMix and OBS in about 20 ms instead of about 145 ms (measured with a simulated OpenLP, vMix and OBS)
-- New song shows sooner: OpenLP is checked every 40 ms after a song change
-- One OBS connection stays open instead of reconnecting on every slide
-- vMix and OBS, and every vMix input, are updated in parallel
-- Fixed: clicking quickly through slides could miss the last slide
-- Each connection shows the time from OpenLP to your outputs (⚡ ms)
-- New UI with dark, light and system themes
-- Settings from 3.4 load unchanged
+- Words can come from Yehosef's Songs (the church songbook web app) instead of OpenLP: pick it per connection
+- Pair a PC once with a short code that an admin approves on the songbook; the key only travels over HTTPS
+- The words arrive as soon as the operator changes the slide, to the same vMix inputs and OBS sources
+- New content kinds: section, second (second language) and next (next slide, for a confidence monitor)
+- Prev / Next / Blank buttons when the songbook lets this PC control the slides
+- OpenLP works as before; settings from 3.5 load unchanged
