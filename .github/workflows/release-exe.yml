@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, e.g. v3.5"
-        required: true
+        description: "Leave empty: the version comes from the newest LyriSync3-X.py file"
+        required: false
 
 permissions:
   contents: write
@@ -15,8 +15,6 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,9 +25,14 @@ jobs:
       - name: Build exe
         shell: pwsh
         run: |
-          $ver = $env:TAG.TrimStart('v')
-          $script = "LyriSync" + ($ver -replace '\.', '-') + ".py"
-          $name = "LyriSync" + ($ver -replace '\.', '-')
+          # Build the newest script (LyriSync3-5.py -> version 3.5), whatever tag was typed.
+          $script = Get-ChildItem -Name "LyriSync*-*.py" |
+            Sort-Object { [version](($_ -replace '^LyriSync(\d+)-(\d+)\.py$', '$1.$2')) } |
+            Select-Object -Last 1
+          if (-not $script) { throw "No LyriSyncX-Y.py script found" }
+          $name = [IO.Path]::GetFileNameWithoutExtension($script)
+          $ver = ($name -replace '^LyriSync', '') -replace '-', '.'
+          Write-Host "Building $script as version $ver"
           pyinstaller --noconfirm --onefile --windowed --icon LyriSync3.ico --collect-data customtkinter --name $name $script
           $dir = "LyriSync$ver"
           New-Item -ItemType Directory -Force $dir | Out-Null
@@ -38,6 +41,7 @@ jobs:
           Compress-Archive -Path $dir -DestinationPath "LyriSync$ver.zip" -Force
           "ZIP=LyriSync$ver.zip" | Out-File -Append $env:GITHUB_ENV
           "VER=$ver" | Out-File -Append $env:GITHUB_ENV
+          "TAG=v$ver" | Out-File -Append $env:GITHUB_ENV
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
